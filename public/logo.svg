@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48" fill="none">
+  <defs>
+    <linearGradient id="foxGrad" x1="4" y1="4" x2="44" y2="44" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f97316"/>
+      <stop offset="0.5" stop-color="#ea580c"/>
+      <stop offset="1" stop-color="#c2410c"/>
+    </linearGradient>
+    <linearGradient id="cyanGrad" x1="12" y1="12" x2="36" y2="36" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#38bdf8"/>
+      <stop offset="1" stop-color="#06b6d4"/>
+    </linearGradient>
+  </defs>
+  
+  <!-- Outer Fox Silhouette -->
+  <path d="M24 44L12 32L8 10L20 22L24 16L28 22L40 10L36 32L24 44Z" fill="url(#foxGrad)" />
+  
+  <!-- Inner Fox Face Highlights / Muzzle -->
+  <path d="M24 38L16 30L20 23L24 28L28 23L32 30L24 38Z" fill="#ffffff" fill-opacity="0.95" />
+  
+  <!-- Fox Nose -->
+  <circle cx="24" cy="33" r="2.5" fill="#0f172a" />
+  
+  <!-- Compression arrows icon overlay -->
+  <path d="M14 16L18 20M34 16L30 20" stroke="#fed7aa" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
