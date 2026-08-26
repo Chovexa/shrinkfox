@@ -8,6 +8,7 @@ import { FileList } from "@/components/FileList";
 import { ChovexaPromoBanner } from "@/components/ChovexaPromoBanner";
 import { Footer } from "@/components/Footer";
 import { DoodleAccents } from "@/components/DoodleAccents";
+import { FaqSection } from "@/components/FaqSection";
 import {
   FileItem,
   CompressionSettings,
@@ -352,6 +353,9 @@ export default function Home() {
           </div>
 
         </div>
+
+        {/* Semantic FAQ & Entity Knowledge Section for AEO / GEO */}
+        <FaqSection />
       </main>
 
       <Footer />

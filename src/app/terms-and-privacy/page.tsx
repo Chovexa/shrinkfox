@@ -4,9 +4,23 @@ import { ArrowLeft, ShieldCheck, Lock, Cpu, EyeOff, ServerOff } from "lucide-rea
 import { Navbar } from "@/components/Navbar";
 import { Footer } from "@/components/Footer";
 
-export const metadata = {
+import type { Metadata } from "next";
+
+export const metadata: Metadata = {
   title: "Privacy & Terms — ShrinkFox by Chovexa",
-  description: "Learn how ShrinkFox processes all files 100% in your browser with zero server uploads and complete privacy.",
+  description:
+    "Learn how ShrinkFox by Chovexa processes all files 100% in your browser with zero server uploads and complete privacy.",
+  alternates: {
+    canonical: "https://compress.chovexa.dev/terms-and-privacy",
+  },
+  openGraph: {
+    title: "Privacy & Terms — ShrinkFox by Chovexa",
+    description:
+      "Learn how ShrinkFox by Chovexa processes all files 100% in your browser with zero server uploads and complete privacy.",
+    url: "https://compress.chovexa.dev/terms-and-privacy",
+    siteName: "ShrinkFox by Chovexa",
+    type: "website",
+  },
 };
 
 export default function TermsAndPrivacyPage() {
