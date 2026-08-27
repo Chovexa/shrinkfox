@@ -18,11 +18,15 @@ import {
   generateId,
   calculateSavings,
 } from "@/lib/utils";
+import {
+  SECURITY_LIMITS,
+  sanitizeFilename,
+} from "@/lib/securityConfig";
 import { compressImage } from "@/lib/imageCompressor";
 import { optimizeImageToTargetSize } from "@/lib/targetSizeOptimizer";
 import { compressPdf } from "@/lib/pdfCompressor";
 import { downloadAllAsZip } from "@/lib/zipDownloader";
-import { ShieldCheck, Flame, Lock, Target, Zap, Sparkles } from "lucide-react";
+import { Lock, Target, Zap } from "lucide-react";
 
 const DEFAULT_SETTINGS: CompressionSettings = {
   mode: "target-size",
@@ -39,6 +43,29 @@ export default function Home() {
   const [settings, setSettings] = useState<CompressionSettings>(DEFAULT_SETTINGS);
   const [isZipping, setIsZipping] = useState<boolean>(false);
   const resultsRef = useRef<HTMLDivElement>(null);
+
+  // Active run identifier to cancel / ignore stale compression cycles
+  const currentRunIdRef = useRef<number>(0);
+  const filesRef = useRef<FileItem[]>([]);
+  filesRef.current = files;
+
+  // Cleanup all allocated Object URLs on unmount to prevent memory leaks
+  useEffect(() => {
+    return () => {
+      filesRef.current.forEach((f) => {
+        if (f.originalPreviewUrl) {
+          try {
+            URL.revokeObjectURL(f.originalPreviewUrl);
+          } catch {}
+        }
+        if (f.compressedPreviewUrl) {
+          try {
+            URL.revokeObjectURL(f.compressedPreviewUrl);
+          } catch {}
+        }
+      });
+    };
+  }, []);
 
   // Calculate batch metrics
   const stats: BatchStats = useMemo(() => {
@@ -77,17 +104,18 @@ export default function Home() {
     }
   }, [files.length]);
 
-  // Process a single file item with current settings
-  const processFileItem = useCallback(
-    async (item: FileItem, currentSettings: CompressionSettings) => {
+  // Process a single file item with concurrency safety
+  const processSingleItem = useCallback(
+    async (item: FileItem, currentSettings: CompressionSettings, runId: number) => {
       const activeSettings = {
         ...currentSettings,
         ...(item.customSettings || {}),
       };
 
+      // Set status to processing
       setFiles((prev) =>
         prev.map((f) =>
-          f.id === item.id ? { ...f, status: "processing", progress: 20 } : f
+          f.id === item.id ? { ...f, status: "processing", progress: 20, errorMessage: undefined } : f
         )
       );
 
@@ -98,6 +126,7 @@ export default function Home() {
           let compressedSize = 0;
 
           const progressHandler = (progress: number) => {
+            if (runId !== currentRunIdRef.current) return;
             setFiles((prev) =>
               prev.map((f) => (f.id === item.id ? { ...f, progress } : f))
             );
@@ -123,56 +152,86 @@ export default function Home() {
             compressedSize = compResult.size;
           }
 
+          // Check if this run is still valid
+          if (runId !== currentRunIdRef.current) {
+            return;
+          }
+
           const compressedPreviewUrl = URL.createObjectURL(resultBlob);
           const ratio = calculateSavings(item.originalSize, compressedSize);
 
           setFiles((prev) =>
-            prev.map((f) =>
-              f.id === item.id
-                ? {
-                    ...f,
-                    status: "completed",
-                    progress: 100,
-                    compressedBlob: resultBlob,
-                    compressedSize,
-                    compressedDimensions,
-                    compressedPreviewUrl,
-                    compressionRatio: ratio,
-                  }
-                : f
-            )
+            prev.map((f) => {
+              if (f.id === item.id) {
+                // Revoke old compressed preview URL if one existed
+                if (f.compressedPreviewUrl && f.compressedPreviewUrl !== compressedPreviewUrl) {
+                  try {
+                    URL.revokeObjectURL(f.compressedPreviewUrl);
+                  } catch {}
+                }
+                return {
+                  ...f,
+                  status: "completed",
+                  progress: 100,
+                  compressedBlob: resultBlob,
+                  compressedSize,
+                  compressedDimensions,
+                  compressedPreviewUrl,
+                  compressionRatio: ratio,
+                  errorMessage: undefined,
+                };
+              }
+              return f;
+            })
           );
         } else if (item.fileType === "pdf") {
-          // PDF compression
           const pdfResult = await compressPdf(
             item.file,
             activeSettings,
             (progress) => {
+              if (runId !== currentRunIdRef.current) return;
               setFiles((prev) =>
                 prev.map((f) => (f.id === item.id ? { ...f, progress } : f))
               );
             }
           );
 
+          if (runId !== currentRunIdRef.current) {
+            return;
+          }
+
           const ratio = calculateSavings(item.originalSize, pdfResult.size);
 
           setFiles((prev) =>
-            prev.map((f) =>
-              f.id === item.id
-                ? {
-                    ...f,
-                    status: "completed",
-                    progress: 100,
-                    compressedBlob: pdfResult.blob,
-                    compressedSize: pdfResult.size,
-                    compressionRatio: ratio,
-                  }
-                : f
-            )
+            prev.map((f) => {
+              if (f.id === item.id) {
+                if (f.compressedPreviewUrl) {
+                  try {
+                    URL.revokeObjectURL(f.compressedPreviewUrl);
+                  } catch {}
+                }
+                return {
+                  ...f,
+                  status: "completed",
+                  progress: 100,
+                  compressedBlob: pdfResult.blob,
+                  compressedSize: pdfResult.size,
+                  compressionRatio: ratio,
+                  errorMessage: undefined,
+                };
+              }
+              return f;
+            })
           );
         }
-      } catch (err: any) {
-        console.error("Compression failed for file:", item.name, err);
+      } catch (err: unknown) {
+        if (runId !== currentRunIdRef.current) return;
+
+        const message =
+          err instanceof Error
+            ? err.message
+            : "Failed to compress file. File may be corrupted or unsupported.";
+
         setFiles((prev) =>
           prev.map((f) =>
             f.id === item.id
@@ -180,7 +239,7 @@ export default function Home() {
                   ...f,
                   status: "error",
                   progress: 0,
-                  errorMessage: err?.message || "Failed to compress file.",
+                  errorMessage: message,
                 }
               : f
           )
@@ -190,18 +249,48 @@ export default function Home() {
     []
   );
 
+  // Concurrency-controlled batch processor (Max 2 concurrent tasks)
+  const processBatchWithConcurrency = useCallback(
+    async (itemsToProcess: FileItem[], currentSettings: CompressionSettings) => {
+      const runId = ++currentRunIdRef.current;
+      const concurrencyLimit = SECURITY_LIMITS.MAX_CONCURRENT_PROCESSING;
+      let currentIndex = 0;
+
+      const worker = async () => {
+        while (currentIndex < itemsToProcess.length) {
+          if (runId !== currentRunIdRef.current) break;
+
+          const item = itemsToProcess[currentIndex++];
+          if (!item) break;
+
+          await processSingleItem(item, currentSettings, runId);
+        }
+      };
+
+      const workers = Array.from(
+        { length: Math.min(concurrencyLimit, itemsToProcess.length) },
+        () => worker()
+      );
+
+      await Promise.all(workers);
+    },
+    [processSingleItem]
+  );
+
   // Handle addition of new files
   const handleFilesSelected = useCallback(
     (newFiles: File[]) => {
       const newItems: FileItem[] = newFiles.map((file) => {
-        const isImage = file.type.startsWith("image/");
+        const isPdf = file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf";
+        const isImage = !isPdf;
         const previewUrl = URL.createObjectURL(file);
         const id = generateId();
+        const safeName = sanitizeFilename(file.name);
 
         return {
           id,
           file,
-          name: file.name,
+          name: safeName,
           fileType: isImage ? "image" : "pdf",
           originalSize: file.size,
           originalPreviewUrl: previewUrl,
@@ -212,50 +301,52 @@ export default function Home() {
 
       setFiles((prev) => [...prev, ...newItems]);
 
-      // Process newly added items
-      newItems.forEach((item) => {
-        if (item.fileType === "image") {
-          const img = new Image();
-          img.src = item.originalPreviewUrl;
-          img.onload = () => {
-            item.originalDimensions = {
-              width: img.naturalWidth || img.width,
-              height: img.naturalHeight || img.height,
-            };
-            processFileItem(item, settings);
-          };
-          img.onerror = () => {
-            processFileItem(item, settings);
-          };
-        } else {
-          processFileItem(item, settings);
-        }
-      });
+      // Trigger concurrent processing for newly added items
+      processBatchWithConcurrency(newItems, settings);
     },
-    [processFileItem, settings]
+    [processBatchWithConcurrency, settings]
   );
 
   // Re-compress files when preset or settings change
   const handleSettingsChange = (newSettings: CompressionSettings) => {
     setSettings(newSettings);
-    files.forEach((file) => {
-      processFileItem(file, newSettings);
-    });
+    if (files.length > 0) {
+      processBatchWithConcurrency(files, newSettings);
+    }
   };
 
   const handleRemoveFile = (id: string) => {
     setFiles((prev) => {
       const target = prev.find((f) => f.id === id);
-      if (target?.originalPreviewUrl) URL.revokeObjectURL(target.originalPreviewUrl);
-      if (target?.compressedPreviewUrl) URL.revokeObjectURL(target.compressedPreviewUrl);
+      if (target?.originalPreviewUrl) {
+        try {
+          URL.revokeObjectURL(target.originalPreviewUrl);
+        } catch {}
+      }
+      if (target?.compressedPreviewUrl) {
+        try {
+          URL.revokeObjectURL(target.compressedPreviewUrl);
+        } catch {}
+      }
       return prev.filter((f) => f.id !== id);
     });
   };
 
   const handleClearAll = () => {
+    // Invalidate ongoing processing run
+    currentRunIdRef.current++;
+
     files.forEach((f) => {
-      if (f.originalPreviewUrl) URL.revokeObjectURL(f.originalPreviewUrl);
-      if (f.compressedPreviewUrl) URL.revokeObjectURL(f.compressedPreviewUrl);
+      if (f.originalPreviewUrl) {
+        try {
+          URL.revokeObjectURL(f.originalPreviewUrl);
+        } catch {}
+      }
+      if (f.compressedPreviewUrl) {
+        try {
+          URL.revokeObjectURL(f.compressedPreviewUrl);
+        } catch {}
+      }
     });
     setFiles([]);
   };
@@ -265,15 +356,16 @@ export default function Home() {
     setIsZipping(true);
     try {
       await downloadAllAsZip(files);
-    } catch (err: any) {
-      alert(err?.message || "Failed to package ZIP archive.");
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Failed to package ZIP archive.";
+      alert(msg);
     } finally {
       setIsZipping(false);
     }
   };
 
   const handleRetry = (item: FileItem) => {
-    processFileItem(item, settings);
+    processSingleItem(item, settings, currentRunIdRef.current);
   };
 
   return (
@@ -331,8 +423,12 @@ export default function Home() {
 
           {/* RIGHT COLUMN (lg:col-span-7): DropZone + File Results + Chovexa Promo Banner */}
           <div className="lg:col-span-7 space-y-6">
-            {/* Drag & Drop Upload Zone */}
-            <DropZone onFilesSelected={handleFilesSelected} />
+            {/* Drag & Drop Upload Zone with Batch Limit tracking */}
+            <DropZone
+              onFilesSelected={handleFilesSelected}
+              currentFileCount={files.length}
+              disabled={files.length >= SECURITY_LIMITS.MAX_BATCH_FILES}
+            />
 
             {/* Active File Queue & Download Cards (With auto-scroll ref) */}
             {files.length > 0 && (
@@ -354,7 +450,7 @@ export default function Home() {
 
         </div>
 
-        {/* Semantic FAQ & Entity Knowledge Section for AEO / GEO */}
+        {/* Semantic FAQ & Entity Knowledge Section */}
         <FaqSection />
       </main>
 

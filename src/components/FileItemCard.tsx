@@ -3,7 +3,7 @@
 import React from "react";
 import { FileItem } from "@/types";
 import { formatBytes, formatOutputFilename, downloadBlob } from "@/lib/utils";
-import { Download, Trash2, FileText, ArrowRight, Loader2, CheckCircle2, TrendingDown } from "lucide-react";
+import { Download, Trash2, FileText, ArrowRight, Loader2, CheckCircle2, TrendingDown, AlertTriangle } from "lucide-react";
 
 interface FileItemCardProps {
   item: FileItem;
@@ -89,6 +89,16 @@ export const FileItemCard: React.FC<FileItemCardProps> = ({
               )}
             </div>
 
+            {/* Error Message */}
+            {isError && (
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-rose-700 pt-0.5">
+                <AlertTriangle className="w-3 h-3 text-rose-500 flex-shrink-0" />
+                <span className="truncate" title={item.errorMessage || "Compression failed."}>
+                  {item.errorMessage || "Compression failed."}
+                </span>
+              </div>
+            )}
+
             {/* Success notification badge */}
             {isCompleted && item.compressedSize !== undefined && (
               <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-700 pt-0.5">
@@ -110,11 +120,10 @@ export const FileItemCard: React.FC<FileItemCardProps> = ({
 
           {isError && (
             <div className="flex items-center gap-2">
-              <span className="text-xs text-rose-600 font-medium">Compression Failed</span>
               <button
                 type="button"
                 onClick={() => onRetry(item)}
-                className="text-xs font-semibold px-2.5 py-1 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 transition-colors"
+                className="text-xs font-semibold px-3 py-1.5 rounded-lg bg-rose-100 hover:bg-rose-200 text-rose-800 transition-colors"
               >
                 Retry
               </button>

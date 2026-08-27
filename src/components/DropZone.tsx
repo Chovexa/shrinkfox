@@ -1,22 +1,36 @@
 "use client";
 
 import React, { useState, useRef, useEffect, useCallback } from "react";
-import { Upload, Lock, Sparkles, Image as ImageIcon, FileText } from "lucide-react";
+import { Upload, Lock, AlertCircle, X } from "lucide-react";
+import {
+  ACCEPT_ATTRIBUTE_STRING,
+  validateBatch,
+  SECURITY_LIMITS,
+} from "@/lib/securityConfig";
 
 interface DropZoneProps {
   onFilesSelected: (files: File[]) => void;
   disabled?: boolean;
+  currentFileCount?: number;
 }
 
-export const DropZone: React.FC<DropZoneProps> = ({ onFilesSelected, disabled = false }) => {
+export const DropZone: React.FC<DropZoneProps> = ({
+  onFilesSelected,
+  disabled = false,
+  currentFileCount = 0,
+}) => {
   const [isDragOver, setIsDragOver] = useState(false);
+  const [validationErrors, setValidationErrors] = useState<string[]>([]);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const handleDragOver = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    if (!disabled) setIsDragOver(true);
-  }, [disabled]);
+  const handleDragOver = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!disabled) setIsDragOver(true);
+    },
+    [disabled]
+  );
 
   const handleDragLeave = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -24,30 +38,46 @@ export const DropZone: React.FC<DropZoneProps> = ({ onFilesSelected, disabled = 
     setIsDragOver(false);
   }, []);
 
-  const handleDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    e.stopPropagation();
-    setIsDragOver(false);
+  const processIncomingFiles = useCallback(
+    async (rawFiles: File[]) => {
+      if (rawFiles.length === 0) return;
 
-    if (disabled) return;
+      const { validFiles, errors } = await validateBatch(
+        rawFiles,
+        currentFileCount
+      );
 
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      const validFiles = Array.from(e.dataTransfer.files).filter((file) => {
-        return (
-          file.type.startsWith("image/") ||
-          file.type === "application/pdf" ||
-          file.name.toLowerCase().endsWith(".pdf")
-        );
-      });
+      if (errors.length > 0) {
+        setValidationErrors(errors);
+      } else {
+        setValidationErrors([]);
+      }
+
       if (validFiles.length > 0) {
         onFilesSelected(validFiles);
       }
-    }
-  }, [disabled, onFilesSelected]);
+    },
+    [currentFileCount, onFilesSelected]
+  );
+
+  const handleDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setIsDragOver(false);
+
+      if (disabled) return;
+
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        processIncomingFiles(Array.from(e.dataTransfer.files));
+      }
+    },
+    [disabled, processIncomingFiles]
+  );
 
   const handleFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
-      onFilesSelected(Array.from(e.target.files));
+      processIncomingFiles(Array.from(e.target.files));
       e.target.value = "";
     }
   };
@@ -56,21 +86,41 @@ export const DropZone: React.FC<DropZoneProps> = ({ onFilesSelected, disabled = 
     const handlePaste = (e: ClipboardEvent) => {
       if (disabled) return;
       if (e.clipboardData && e.clipboardData.files.length > 0) {
-        const pastedFiles = Array.from(e.clipboardData.files).filter((file) =>
-          file.type.startsWith("image/") || file.type === "application/pdf"
-        );
-        if (pastedFiles.length > 0) {
-          onFilesSelected(pastedFiles);
-        }
+        processIncomingFiles(Array.from(e.clipboardData.files));
       }
     };
 
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [disabled, onFilesSelected]);
+  }, [disabled, processIncomingFiles]);
 
   return (
-    <div className="w-full">
+    <div className="w-full space-y-3">
+      {/* Validation Error Alerts */}
+      {validationErrors.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-xs space-y-1 relative animate-in fade-in duration-200">
+          <div className="flex items-center justify-between font-bold">
+            <div className="flex items-center gap-1.5 text-rose-900">
+              <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
+              <span>Some files could not be added:</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setValidationErrors([])}
+              className="p-1 text-rose-600 hover:text-rose-900 rounded-md hover:bg-rose-100 transition-colors"
+              title="Dismiss"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <ul className="list-disc list-inside space-y-0.5 pl-1 text-[11px] text-rose-700">
+            {validationErrors.map((err, idx) => (
+              <li key={idx}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <div
         onDragOver={handleDragOver}
         onDragLeave={handleDragLeave}
@@ -86,7 +136,7 @@ export const DropZone: React.FC<DropZoneProps> = ({ onFilesSelected, disabled = 
           ref={fileInputRef}
           type="file"
           multiple
-          accept="image/jpeg,image/png,image/webp,image/svg+xml,application/pdf"
+          accept={ACCEPT_ATTRIBUTE_STRING}
           className="hidden"
           onChange={handleFileInputChange}
           disabled={disabled}
@@ -108,22 +158,42 @@ export const DropZone: React.FC<DropZoneProps> = ({ onFilesSelected, disabled = 
               Drag &amp; drop your images or PDF files here
             </p>
             <p className="text-xs sm:text-sm text-stone-500">
-              or <span className="text-orange-600 font-semibold underline underline-offset-2 hover:text-orange-700">browse files</span> (or press <kbd className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 text-xs border border-stone-200 font-mono font-semibold">Ctrl+V</kbd> to paste)
+              or{" "}
+              <span className="text-orange-600 font-semibold underline underline-offset-2 hover:text-orange-700">
+                browse files
+              </span>{" "}
+              (or press{" "}
+              <kbd className="px-1.5 py-0.5 rounded bg-stone-100 text-stone-700 text-xs border border-stone-200 font-mono font-semibold">
+                Ctrl+V
+              </kbd>{" "}
+              to paste)
             </p>
           </div>
 
-          {/* Formats info */}
-          <div className="flex items-center gap-1.5 pt-1">
-            <span className="text-[11px] font-semibold text-stone-400">Supported:</span>
-            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">JPG</span>
-            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">PNG</span>
-            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">WebP</span>
-            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">PDF</span>
+          {/* Formats and Limit info */}
+          <div className="flex flex-wrap items-center justify-center gap-1.5 pt-1">
+            <span className="text-[11px] font-semibold text-stone-400">
+              Supported (Max {SECURITY_LIMITS.MAX_BATCH_FILES} files):
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">
+              JPG (≤25MB)
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">
+              PNG (≤25MB)
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">
+              WebP (≤25MB)
+            </span>
+            <span className="px-2 py-0.5 rounded-md bg-stone-100 text-stone-700 text-[11px] font-bold border border-stone-200/60">
+              PDF (≤50MB, ≤100 pgs)
+            </span>
           </div>
 
           <div className="flex items-center gap-1.5 text-[11px] text-stone-400 pt-1">
             <Lock className="w-3 h-3 text-emerald-600" />
-            <span className="text-stone-500 font-medium">100% In-Browser Compression • Zero Server Uploads</span>
+            <span className="text-stone-500 font-medium">
+              100% In-Browser Compression • Zero Server Uploads
+            </span>
           </div>
         </div>
       </div>
